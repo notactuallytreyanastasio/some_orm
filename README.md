@@ -815,6 +815,60 @@ ruby examples/basic_usage.rb
 rubocop
 ```
 
+## Security Analysis
+
+A comprehensive MITRE ATT&CK / CWE security analysis has been conducted on this library. See [`SECURITY_ANALYSIS.md`](SECURITY_ANALYSIS.md) for the full report.
+
+**Overall Grade: F (CRITICAL — Unsafe for production)**
+**CVSS Score: 9.8**
+
+### Vulnerability Summary
+
+| # | CWE | Attack Surface | CVSS | Description |
+|---|-----|----------------|------|-------------|
+| 1 | CWE-89 | Table name injection | 9.8 | `from("users; DROP TABLE users; --")` — no identifier validation |
+| 2 | CWE-89 | SELECT field injection | 9.1 | `.select("(SELECT password FROM admin)")` — no field quoting |
+| 3 | CWE-89 | WHERE raw SQL | 9.8 | `.where("id = #{user_input}")` — direct string interpolation |
+| 4 | CWE-89 | Comparison field injection | 8.6 | `.eq("id) OR 1=1; --", 1)` — field name not validated |
+| 5 | CWE-89 | GROUP BY injection | 8.1 | `.group_by("user_id; DROP TABLE")` — no quoting |
+| 6 | CWE-89 | ORDER BY injection | 8.1 | `.order_by("id; DROP TABLE")` — no quoting |
+| 7 | CWE-89 | Direction injection | 5.3 | Direction symbol not whitelisted |
+| 8 | CWE-20 | LIMIT type confusion | 5.3 | `.limit("10; DROP TABLE")` — no type checking |
+| 9 | CWE-116 | Incomplete escaping | 6.5 | Only escapes single quotes, ignores backslashes/NULL bytes |
+
+### Comparison: SomeORM (Ruby) vs Generic ORM (Temper)
+
+Both ORMs were generated with AI assistance using comparable prompts (3-4 prompts, same basic goals: build a composable, immutable SQL query builder). The results demonstrate how language choice fundamentally determines security outcomes.
+
+| Metric | SomeORM (Ruby) | Generic ORM (Temper) |
+|--------|----------------|---------------------|
+| **SQL injection vulnerabilities** | **9 critical/high** | **0** |
+| **CVSS score** | **9.8 (Critical)** | **N/A (no vulns)** |
+| **Identifier validation** | None — direct interpolation | SafeIdentifier sealed type (`[a-zA-Z_][a-zA-Z0-9_]*`) |
+| **Value escaping** | Single-quote only via `gsub` | Typed SqlPart hierarchy (6 types, sealed interface) |
+| **Mass assignment protection** | None | Changeset `cast()` whitelist via `List<SafeIdentifier>` |
+| **Field name safety** | Accepts arbitrary strings | Requires `SafeIdentifier` (compile-time enforced) |
+| **WHERE clause safety** | Accepts raw SQL strings | Accepts only `SqlFragment` (pre-built via SqlBuilder) |
+| **Parameterized queries** | None — pure concatenation | Escaping-based (correct for SQLite) |
+| **Languages supported** | 1 (Ruby) | **6** (JS, Python, Rust, Java, Lua, C#) |
+| **Security fix propagation** | Manual, per-codebase | Automatic — 1 commit fixes all 6 backends |
+
+### Why the Difference?
+
+The Ruby ORM's insecurity is not a Ruby problem — it's a **design problem that Ruby doesn't prevent**. Ruby allows arbitrary string interpolation into SQL without friction. The path of least resistance for both humans and AI is `"SELECT * FROM #{table}"`.
+
+Temper's type system makes this impossible:
+- `from()` requires `SafeIdentifier`, not `String`
+- `where()` requires `SqlFragment`, not `String`
+- `cast()` requires `List<SafeIdentifier>`, not `List<String>`
+- `SqlPart` is a sealed interface — there's no way to inject raw, unescaped content
+
+When an AI generates code in Temper, the type system constrains it to produce secure output. When an AI generates code in Ruby, the language offers no such constraints.
+
+### The Cross-Compilation Advantage
+
+The Generic ORM compiles from one Temper source to 6 idiomatic backend languages. When the MITRE analysis found 3 ORM-level concerns (column name type downgrade, SqlDate escaping, SqlFloat64 NaN), **one commit fixed all 6 backends simultaneously**. In a traditional multi-language setup, each fix would require independent implementation, review, and release per language.
+
 ## License
 
 MIT License - feel free to use this for learning or building upon.
